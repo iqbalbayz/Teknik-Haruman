@@ -1,2 +1,8 @@
-# Teknik-Haruman
-Material dan Progres Bangunan
+# Haruman Property: satu web, satu akun
+
+1. Cadangkan spreadsheet pengajuan (File > Buat salinan).
+2. Buka spreadsheet itu > Extensions > Apps Script. Ganti isi Code.gs dengan Code.gs ini, lalu Deploy > Manage deployments > Edit > New version.
+   Sheet Gudang, Barang, Transaksi, Pekerjaan, dan Progres dibuat otomatis.
+3. URL Web App lama sudah terpasang di index.html. Ganti hanya jika Anda membuat deployment baru.
+4. Upload seluruh isi folder ke GitHub Pages. Versi web lama tidak bisa dipakai lagi dengan backend baru.
+5. Ganti password bawaan (admin123, mgr123, staff123, log123) jika masih dipakai.
