@@ -45,6 +45,7 @@ function doPost(e) {
     const req = JSON.parse(e.postData.contents);
     const name = String(req.fn || '');
     const args = Array.isArray(req.args) ? req.args : [];
+    susunJikaPerlu_();
     ensureSheetsInitialized();
     ensureGudang_();
     if (name === 'loginUser') return jsonOut_({ ok: true, result: loginSesi_(args[0], args[1]) });
@@ -1090,7 +1091,9 @@ const SCHEMA = {
 const GUDANG_API = {
   apiListGudang: apiListGudang, apiListBarang: apiListBarang, apiAddTransaksi: apiAddTransaksi,
   apiListTransaksi: apiListTransaksi, apiStok: apiStok, apiListPekerjaan: apiListPekerjaan,
-  apiSavePekerjaan: apiSavePekerjaan, apiAddProgres: apiAddProgres
+  apiSavePekerjaan: apiSavePekerjaan, apiAddProgres: apiAddProgres,
+  apiProgresData: apiProgresData, apiSaveTemplate: apiSaveTemplate, apiUbahProyekTipe: apiUbahProyekTipe,
+  apiAddUnit: apiAddUnit, apiHapusUnit: apiHapusUnit, apiSaveProgresUnit: apiSaveProgresUnit
 };
 
 function loginSesi_(username, password) {
@@ -1456,3 +1459,281 @@ function validDate_(s) {
   const d = new Date(s + 'T00:00:00Z');
   return !isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
 }
+
+/* ================= SUSUN SHEET OTOMATIS =================
+ * Berjalan sendiri saat daftar kolom di bawah berubah, atau lewat menu Haruman > Susun sheet otomatis.
+ * Membuat sheet/kolom yang belum ada dan mengurutkan kolom sesuai kode. Sheet yang diubah dicadangkan dulu.
+ * Menambah kolom baru: tambahkan namanya di AKHIR daftar.
+ */
+const KOLOM_ANGKA = ['Jumlah', 'Persen', 'Kuantitas_Per_Rumah', 'Total_Item', 'Total'];
+
+function daftarKolom_() {
+  const d = {};
+  d[SHEET_USERS] = ['Username', 'Password', 'Nama', 'Role', 'Status_Aktif', 'Dibuat_Pada', 'No_Telepon'];
+  d[SHEET_ITEMS] = ['Kode_Barang', 'Nama_Barang', 'Kategori', 'Satuan', 'Status_Aktif'];
+  d[SHEET_LOCATIONS] = ['ID_Lokasi', 'Nama_Lokasi', 'Alamat', 'PIC', 'No_Telepon', 'Status_Aktif', 'Nama_Proyek', LOC_ASSIGN_HEADER];
+  d[SHEET_REQUESTS] = ['ID_Pengajuan', 'No_Order', 'Tanggal_Pengajuan', 'Proyek', 'Supplier', 'Bill_To', 'TOP', 'No_Telepon',
+    'Lokasi_Pengiriman', 'Status_Pengajuan', 'Diajukan_Oleh', 'Diperiksa_Oleh', 'Disetujui_Oleh', 'Role_Pengaju',
+    'Total_Item', 'Rincian_JSON', 'Catatan', 'Waktu_Simpan'].concat(REQ_EXTRA_HEADERS);
+  d[SHEET_BUDGETS] = ['Nama_Proyek', 'Tipe_Rumah', 'Kode_Barang', 'Kuantitas_Per_Rumah', 'Diperbarui_Oleh', 'Diperbarui_Pada'];
+  Object.keys(SCHEMA).forEach(function (n) { d[n] = SCHEMA[n].cols; });
+  return d;
+}
+
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('Haruman').addItem('Susun sheet otomatis', 'susunSheet').addToUi();
+}
+
+function susunSheet() {
+  const ss = getSpreadsheet(), daftar = daftarKolom_(), laporan = [];
+  const stamp = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyMMdd-HHmmss');
+  withLock_(function () {
+    const loc = ss.getSheetByName(SHEET_LOCATIONS), bud = ss.getSheetByName(SHEET_BUDGETS);
+    // Format kartu anggaran lama dimigrasikan sebelum kolom disusun.
+    if (loc && bud && String(bud.getRange(1, 1).getValue()).trim() === 'ID_Lokasi') {
+      cadangkan_(ss, bud, stamp);
+      migrateBudgetSheet_(bud, loc);
+    }
+    Object.keys(daftar).forEach(function (name) {
+      const sheet = ss.getSheetByName(name);
+      if (sheet) laporan.push(name + ': ' + susunSatu_(ss, sheet, daftar[name], stamp));
+    });
+  });
+  ensureSheetsInitialized(); // membuat sheet yang belum ada dan meng-hash password
+  ensureGudang_();
+  PropertiesService.getScriptProperties().setProperty('skema', JSON.stringify(daftar));
+  const pesan = laporan.join('\n') || 'Semua sheet baru dibuat.';
+  console.log(pesan);
+  try { SpreadsheetApp.getUi().alert(pesan); } catch (e) { /* dijalankan tanpa tampilan spreadsheet */ }
+}
+
+function cadangkan_(ss, sheet, stamp) {
+  if (sheet.getLastRow() > 1) sheet.copyTo(ss).setName(('Backup_' + sheet.getName()).substring(0, 80) + '_' + stamp);
+}
+
+function susunSatu_(ss, sheet, cols, stamp) {
+  const norm = function (v) { return String(v).trim().toLowerCase().replace(/\s+/g, '_'); };
+  const data = sheet.getLastRow() ? sheet.getDataRange().getValues() : [[]];
+  const head = data[0].map(norm);
+  const from = cols.map(function (c) { return head.indexOf(norm(c)); });
+  if (data.length > 1 && from.every(function (i) { return i < 0; })) return 'dilewati, judul kolom tidak dikenali';
+  if (cols.every(function (c, i) { return data[0][i] === c; })) return 'sudah sesuai';
+
+  // Kolom tambahan buatan Anda dipindah ke belakang, tidak dihapus.
+  const extra = head.map(function (_, i) { return i; }).filter(function (i) {
+    return from.indexOf(i) < 0 && data.some(function (r) { return r[i] !== '' && r[i] !== undefined; });
+  });
+  const order = from.concat(extra);
+  const out = data.map(function (row, n) {
+    return order.map(function (i, j) {
+      if (n === 0 && j < cols.length) return cols[j] === LOC_ASSIGN_HEADER && i < 0 ? '' : cols[j];
+      const v = i < 0 || row[i] === undefined ? '' : row[i];
+      if (!(v instanceof Date)) return v;
+      return Utilities.formatDate(v, Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm:ss').replace(' 00:00:00', '');
+    });
+  });
+
+  cadangkan_(ss, sheet, stamp);
+  if (sheet.getMaxColumns() < order.length) sheet.insertColumnsAfter(sheet.getMaxColumns(), order.length - sheet.getMaxColumns());
+  sheet.clearContents();
+  cols.forEach(function (c, j) {
+    if (KOLOM_ANGKA.indexOf(c) < 0) sheet.getRange(1, j + 1, sheet.getMaxRows(), 1).setNumberFormat('@');
+  });
+  sheet.getRange(1, 1, out.length, order.length).setValues(out);
+  sheet.getRange(1, 1, 1, order.length).setFontWeight('bold');
+  sheet.setFrozenRows(1);
+  // Kolom penugasan logistik yang belum ada diisi dari data PIC.
+  if (sheet.getName() === SHEET_LOCATIONS && from[7] < 0) {
+    ensureLocationAssignments_(sheet, ss.getSheetByName(SHEET_USERS) || sheet);
+  }
+  return 'disusun ulang';
+}
+
+function susunJikaPerlu_() {
+  if (PropertiesService.getScriptProperties().getProperty('skema') !== JSON.stringify(daftarKolom_())) susunSheet();
+}
+
+/* ================= PROGRES UNIT RUMAH (bobot dari Excel RAB upah) ================= */
+SCHEMA.Template_RAB = { cols: ['ID', 'Tipe', 'Proyek', 'Items', 'Aktif', 'Oleh'], num: [] };
+SCHEMA.Unit_Rumah = { cols: ['ID', 'Proyek', 'Nama', 'TemplateID', 'Aktif', 'Oleh'], num: [] };
+SCHEMA.Progres_Unit = { cols: ['ID', 'UnitID', 'Minggu', 'Total', 'Nilai', 'Catatan', 'Oleh', 'Waktu'], num: ['Total'] };
+
+function seedTemplate_() {
+  if (readAll_('Template_RAB').length) return;
+  withLock_(function () {
+    if (readAll_('Template_RAB').length) return;
+    appendObj_('Template_RAB', { ID: 'RAB-3672', Tipe: '36/72', Proyek: 'Residence, Nirwana', Items: JSON.stringify(normalisasi_(RAB_3672)), Aktif: 'Y', Oleh: 'sistem' });
+  });
+}
+
+function normalisasi_(items) {
+  if (!Array.isArray(items) || !items.length || items.length > 300) fail_('Isi RAB tidak valid (maksimal 300 pekerjaan).');
+  const bersih = items.map(function (x) {
+    const b = Number(x.bobot);
+    if (!x.nama || !(b >= 0) || !isFinite(b)) fail_('Ada baris RAB yang tidak valid.');
+    return { kelompok: String(x.kelompok || '').slice(0, 80), nama: String(x.nama).slice(0, 150), bobot: b };
+  });
+  const total = bersih.reduce(function (s, x) { return s + x.bobot; }, 0);
+  if (!(total > 0)) fail_('Total bobot RAB nol.');
+  bersih.forEach(function (x) { x.bobot = Math.round(x.bobot / total * 1e8) / 1e8; });
+  return bersih;
+}
+
+function daftarProyek_() {
+  const all = getLocations().map(function (l) { return String(l.namaProyek || l.namaLokasi || '').trim(); });
+  return all.filter(function (p, i) { return p && all.indexOf(p) === i; });
+}
+
+function cocokProyek_(kunci, proyek) {
+  return !kunci || String(kunci).split(',').some(function (k) { return proyek.toLowerCase().indexOf(k.trim().toLowerCase()) >= 0; });
+}
+
+function apiProgresData(token) {
+  return guard_(token, ['manager', 'staff'], function () {
+    seedTemplate_();
+    return {
+      proyek: daftarProyek_(),
+      template: readAll_('Template_RAB').map(function (t) { return { ID: t.ID, Tipe: String(t.Tipe), Proyek: String(t.Proyek), Aktif: t.Aktif, items: JSON.parse(t.Items) }; }),
+      unit: readAll_('Unit_Rumah').filter(function (u) { return u.Aktif === 'Y'; }),
+      laporan: readAll_('Progres_Unit').map(function (l) {
+        return { UnitID: l.UnitID, Minggu: String(l.Minggu), Total: Number(l.Total), nilai: JSON.parse(l.Nilai), Catatan: l.Catatan, Oleh: l.Oleh };
+      })
+    };
+  });
+}
+
+function apiSaveTemplate(token, d) {
+  return guard_(token, ['manager'], function (user) {
+    const tipe = String(d.tipe || '').trim().slice(0, 30);
+    if (!tipe) fail_('Nama tipe wajib diisi.');
+    const json = JSON.stringify(normalisasi_(d.items));
+    if (json.length > 49000) fail_('RAB terlalu besar.');
+    return withLock_(function () {
+      seedTemplate_();
+      // Unit lama tetap memakai versi RAB-nya; unit baru memakai versi terbaru.
+      readAll_('Template_RAB').forEach(function (t) {
+        if (t.Aktif === 'Y' && String(t.Tipe).toLowerCase() === tipe.toLowerCase()) { t.Aktif = 'N'; setRow_('Template_RAB', t); }
+      });
+      appendObj_('Template_RAB', { ID: nextId_('Template_RAB', 'RAB-'), Tipe: tipe, Proyek: String(d.proyek || '').trim(), Items: json, Aktif: 'Y', Oleh: user.Username });
+    });
+  });
+}
+
+function apiUbahProyekTipe(token, id, proyek) {
+  return guard_(token, ['manager'], function () {
+    return withLock_(function () {
+      const t = byKey_(readAll_('Template_RAB'), 'ID')[id];
+      if (!t) fail_('Tipe tidak ditemukan.');
+      t.Proyek = String(proyek || '').trim();
+      setRow_('Template_RAB', t);
+    });
+  });
+}
+
+function apiAddUnit(token, d) {
+  return guard_(token, ['manager'], function (user) {
+    return withLock_(function () {
+      const proyek = String(d.proyek || ''), t = byKey_(readAll_('Template_RAB'), 'ID')[d.template];
+      if (daftarProyek_().indexOf(proyek) < 0) fail_('Pilih proyek.');
+      if (!t || t.Aktif !== 'Y' || !cocokProyek_(t.Proyek, proyek)) fail_('Tipe rumah tidak berlaku untuk proyek ini.');
+      const names = String(d.nama || '').split(',').map(function (n) { return n.trim().slice(0, 40); }).filter(String);
+      if (!names.length) fail_('Nama unit wajib diisi.');
+      const ada = readAll_('Unit_Rumah').filter(function (u) { return u.Aktif === 'Y' && u.Proyek === proyek; })
+        .map(function (u) { return String(u.Nama).toLowerCase(); });
+      names.forEach(function (n) {
+        if (ada.indexOf(n.toLowerCase()) >= 0) fail_('Unit ' + n + ' sudah ada di proyek ini.');
+        ada.push(n.toLowerCase());
+      });
+      names.forEach(function (n) {
+        appendObj_('Unit_Rumah', { ID: nextId_('Unit_Rumah', 'UN-'), Proyek: proyek, Nama: n, TemplateID: t.ID, Aktif: 'Y', Oleh: user.Username });
+      });
+    });
+  });
+}
+
+function apiHapusUnit(token, id) {
+  return guard_(token, ['manager'], function () {
+    return withLock_(function () {
+      const u = byKey_(readAll_('Unit_Rumah'), 'ID')[id];
+      if (!u) fail_('Unit tidak ditemukan.');
+      u.Aktif = 'N';
+      setRow_('Unit_Rumah', u);
+    });
+  });
+}
+
+// Satu laporan per unit per minggu (Senin). Menyimpan lagi di minggu yang sama akan memperbaruinya.
+function apiSaveProgresUnit(token, d) {
+  return guard_(token, ['staff'], function (user) {
+    return withLock_(function () {
+      const u = byKey_(readAll_('Unit_Rumah'), 'ID')[d.unit];
+      if (!u || u.Aktif !== 'Y') fail_('Unit tidak ditemukan.');
+      const items = JSON.parse(byKey_(readAll_('Template_RAB'), 'ID')[u.TemplateID].Items);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d.tanggal) || d.tanggal > today_()) fail_('Tanggal tidak valid.');
+      if (!Array.isArray(d.nilai) || d.nilai.length !== items.length ||
+          d.nilai.some(function (v) { return !(v >= 0 && v <= 100); })) fail_('Persentase harus antara 0 dan 100.');
+      const day = new Date(d.tanggal + 'T00:00:00Z');
+      day.setUTCDate(day.getUTCDate() - (day.getUTCDay() + 6) % 7);
+      const minggu = day.toISOString().slice(0, 10);
+      const total = Math.round(items.reduce(function (s, x, i) { return s + x.bobot * d.nilai[i]; }, 0) * 100) / 100;
+      const lama = readAll_('Progres_Unit').filter(function (l) { return l.UnitID === u.ID && String(l.Minggu) === minggu; })[0];
+      const row = { ID: lama ? lama.ID : nextId_('Progres_Unit', 'PU-'), UnitID: u.ID, Minggu: minggu, Total: total,
+        Nilai: JSON.stringify(d.nilai), Catatan: String(d.catatan || '').slice(0, 500), Oleh: user.Username, Waktu: now_() };
+      if (lama) setRow_('Progres_Unit', Object.assign(lama, row)); else appendObj_('Progres_Unit', row);
+    });
+  });
+}
+
+// Isi awal tipe 36/72, dibaca dari RAB upah.
+const RAB_3672 = [{"kelompok":"PEK. PERSIAPAN","nama":"Bowplank 36m2","bobot":200000},
+{"kelompok":"PEK. TANAH DAN PONDASI","nama":"Galian","bobot":864500},
+{"kelompok":"PEK. TANAH DAN PONDASI","nama":"Pasangan batu belah 1:5","bobot":0},
+{"kelompok":"PEK. BETON","nama":"Sloof (15/20) cm - Besi beton","bobot":236190},
+{"kelompok":"PEK. BETON","nama":"Sloof (15/20) cm - Bekisting sloof","bobot":236550},
+{"kelompok":"PEK. BETON","nama":"Sloof (15/20) cm - Beton sitemix K-200","bobot":59000},
+{"kelompok":"PEK. BETON","nama":"Kolom (15/15) cm - Besi beton","bobot":193250},
+{"kelompok":"PEK. BETON","nama":"Kolom (15/15) cm - Bekisting kolom","bobot":233100},
+{"kelompok":"PEK. BETON","nama":"Kolom (15/15) cm - Beton sitemix K-200","bobot":58500},
+{"kelompok":"PEK. BETON","nama":"Kolom (15/10) cm ampig - Besi beton","bobot":23920},
+{"kelompok":"PEK. BETON","nama":"Kolom (15/10) cm ampig - Bekisting kolom","bobot":23700},
+{"kelompok":"PEK. BETON","nama":"Kolom (15/10) cm ampig - Beton sitemix K-200","bobot":6000},
+{"kelompok":"PEK. BETON","nama":"Balok (15/20) cm - Besi beton","bobot":157460},
+{"kelompok":"PEK. BETON","nama":"Balok (15/20) cm - Bekisting balok","bobot":236550},
+{"kelompok":"PEK. BETON","nama":"Balok (15/20) cm - Beton sitemix K-200","bobot":59000},
+{"kelompok":"PEK. BETON","nama":"Balok (15/10) cm - Besi beton","bobot":98300},
+{"kelompok":"PEK. BETON","nama":"Balok (15/10) cm - Bekisting balok","bobot":85050},
+{"kelompok":"PEK. BETON","nama":"Balok (15/10) cm - Beton sitemix K-200","bobot":21500},
+{"kelompok":"PEK. BETON","nama":"Balok (15/10) cm Lintel - Besi beton","bobot":15630},
+{"kelompok":"PEK. BETON","nama":"Balok (15/10) cm Lintel - Bekisting balok","bobot":21900},
+{"kelompok":"PEK. BETON","nama":"Balok (15/10) cm Lintel - Beton sitemix K-200","bobot":5500},
+{"kelompok":"PEK. BETON","nama":"Pelat Dak/ Topi Bangunan T.10 cm - Besi beton","bobot":56850},
+{"kelompok":"PEK. BETON","nama":"Pelat Dak/ Topi Bangunan T.10 cm - Bekisting balok","bobot":166050},
+{"kelompok":"PEK. BETON","nama":"Pelat Dak/ Topi Bangunan T.10 cm - Beton sitemix K-200","bobot":54000},
+{"kelompok":"PEK. PASANGAN DINDING","nama":"Bata Merah 1:5 (Badan)","bobot":3624499.9999999995},
+{"kelompok":"PEK. PASANGAN DINDING","nama":"Bata Merah 1:5 (Ampig)","bobot":634500},
+{"kelompok":"PEK. PASANGAN DINDING","nama":"Roster beton","bobot":30000},
+{"kelompok":"PEK. PASANGAN DINDING","nama":"Plesteran dinding 1:5","bobot":3506250},
+{"kelompok":"PEK. PASANGAN DINDING","nama":"Acian","bobot":0},
+{"kelompok":"PEK. PASANGAN DINDING","nama":"Glassblock","bobot":10000},
+{"kelompok":"PEK. ATAP","nama":"Rangka atap baja ringan C-75 tebal 1mm","bobot":1287500},
+{"kelompok":"PEK. ATAP","nama":"Reng Baja Ringan","bobot":0},
+{"kelompok":"PEK. ATAP","nama":"Lisplank GRC","bobot":277500},
+{"kelompok":"PEK. ATAP","nama":"Nok Genteng Beton","bobot":798250},
+{"kelompok":"PEK. ATAP","nama":"Genteng Beton","bobot":0},
+{"kelompok":"PEK. PLAFOND","nama":"Pemasangan Rangka Hollow","bobot":637500},
+{"kelompok":"PEK. PLAFOND","nama":"Pemasangan Gypsum board","bobot":0},
+{"kelompok":"PEK. LANTAI","nama":"Pemasangan 1 m2 lantai ubin warna ukuran 40 cm x 40 cm","bobot":894825},
+{"kelompok":"PEK. LANTAI","nama":"Pemasangan 1 m2 lantai ubin warna ukuran 20 cm x 20 cm","bobot":54675},
+{"kelompok":"PEK. LANTAI","nama":"pelat deker","bobot":150000},
+{"kelompok":"PEK. LANTAI","nama":"Lantai Carport rabat beton","bobot":200000},
+{"kelompok":"PEK. PENGECATAN","nama":"Cat dinding","bobot":584382.5},
+{"kelompok":"PEK. PENGECATAN","nama":"Cat Plafond","bobot":106250},
+{"kelompok":"PEK. SANITAIR","nama":"Pas. Pipa PVC Ø 3/4 \" Air Bersih 19.57m1","bobot":500000},
+{"kelompok":"PEK. SANITAIR","nama":"Pas. Pipa PVC Ø 3\" Air Bekas 9.27 m1","bobot":0},
+{"kelompok":"PEK. SANITAIR","nama":"Pas. Pipa PVC Ø 4\" Air Kotor 7.47 m1","bobot":0},
+{"kelompok":"PEK. SANITAIR","nama":"Pas. Closet Jongkok 1 buah","bobot":0},
+{"kelompok":"PEK. SANITAIR","nama":"Pas. Kran Air 2 buah","bobot":0},
+{"kelompok":"PEK. SANITAIR","nama":"Pas. Floor Drain 1 buah","bobot":0},
+{"kelompok":"PEK. SANITAIR","nama":"pintu wc","bobot":100000},
+{"kelompok":"PEK. SANITAIR","nama":"septicktank","bobot":200000},
+{"kelompok":"PEK. PEMBERSIHAN","nama":"Pembersihan unit","bobot":21367.5}];
