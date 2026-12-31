@@ -1235,24 +1235,33 @@ function apiAddTransaksi(token, d) {
     const tanggal = String(d.tanggal || '');
     if (!validDate_(tanggal)) fail_('Tanggal tidak valid.');
     if (tanggal > today_()) fail_('Tanggal tidak boleh di masa depan.');
-    const jumlah = r3_(Number(d.jumlah));
-    if (!isFinite(jumlah) || jumlah <= 0 || jumlah > 1e9) fail_('Jumlah harus lebih dari 0.');
+    const items = Array.isArray(d.items) ? d.items : [];
+    if (!items.length || items.length > 50) fail_('Isi 1 sampai 50 baris barang.');
 
     return withLock_(function () {
       const g = readAll_('Gudang').filter(function (x) { return x.ID === d.gudangId; })[0];
       if (!g || g.Aktif !== 'Y') fail_('Gudang tidak ditemukan atau sudah nonaktif.');
       if (!bolehGudang_(me)(g.ID)) fail_('Anda tidak ditugaskan di gudang ini.');
-      const b = readAll_('Barang').filter(function (x) { return x.Kode === d.kode; })[0];
-      if (!b || b.Aktif !== 'Y') fail_('Barang tidak ditemukan atau sudah nonaktif.');
-
-      if (jenis === 'Keluar') {
-        const m = stockMap_()[g.ID + '|' + b.Kode] || { masuk: 0, keluar: 0 };
-        const sisa = r3_(m.masuk - m.keluar);
-        if (jumlah > sisa) fail_('Stok tidak cukup. Tersedia ' + sisa + ' ' + b.Satuan + ' di ' + g.Nama + '.');
-      }
-      appendObj_('Transaksi', {
-        ID: nextId_('Transaksi', 'TR-'), Waktu: now_(), Tanggal: tanggal, GudangID: g.ID, Kode: b.Kode,
-        Jenis: jenis, Jumlah: jumlah, Catatan: str_(d.catatan, 300), Oleh: me.Username
+      // Periksa semua baris dulu. Jika satu baris salah, tidak ada yang disimpan.
+      const barang = byKey_(readAll_('Barang'), 'Kode'), stok = stockMap_(), sisa = {};
+      const rows = items.map(function (it, i) {
+        const baris = 'Baris ' + (i + 1) + ': ';
+        const b = barang[it.kode], jumlah = r3_(Number(it.jumlah));
+        if (!b || b.Aktif !== 'Y') fail_(baris + 'barang tidak ditemukan atau sudah nonaktif.');
+        if (!isFinite(jumlah) || jumlah <= 0 || jumlah > 1e9) fail_(baris + 'jumlah harus lebih dari 0.');
+        if (jenis === 'Keluar') {
+          if (sisa[b.Kode] === undefined) {
+            const m = stok[g.ID + '|' + b.Kode] || { masuk: 0, keluar: 0 };
+            sisa[b.Kode] = r3_(m.masuk - m.keluar);
+          }
+          if (jumlah > sisa[b.Kode]) fail_(baris + 'stok ' + b.Nama + ' tidak cukup. Sisa ' + sisa[b.Kode] + ' ' + b.Satuan + '.');
+          sisa[b.Kode] = r3_(sisa[b.Kode] - jumlah);
+        }
+        return { Kode: b.Kode, Jumlah: jumlah, Catatan: str_(it.catatan, 300) };
+      });
+      rows.forEach(function (r) {
+        appendObj_('Transaksi', Object.assign({ ID: nextId_('Transaksi', 'TR-'), Waktu: now_(), Tanggal: tanggal,
+          GudangID: g.ID, Jenis: jenis, Oleh: me.Username }, r));
       });
       return true;
     });

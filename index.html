@@ -263,7 +263,7 @@ dialog::backdrop{background:rgba(15,46,72,.55)}
 }
 #view{padding:0;max-width:none}
 </style>
-<link rel="stylesheet" href="glass.css?v=3">
+<link rel="stylesheet" href="glass.css?v=4">
 </head>
 <body>
   <header class="topbar">
@@ -783,7 +783,7 @@ dialog::backdrop{background:rgba(15,46,72,.55)}
   <script>
     /* ===== Adapter: meniru google.script.run agar kode lama tetap jalan di GitHub Pages ===== */
     // GANTI dengan URL Web App Apps Script Anda (berakhiran /exec)
-    const API_URL = 'https://script.google.com/macros/s/AKfycbxZunALrlHizzBaJDX1QFPYLsSCfhjlrE5d-8yLNjLrMEmcSxOurGV-oPvnuzUJlPIP/exec';
+    const API_URL = 'https://script.google.com/macros/s/AKfycbwrM_sUT9R5yxuTuJfUmgdwGIgvhnldqtcGhqkyC-K1YzKXGm6w0vGSmcW-yQkeqxA/exec';
 
     function getToken() { try { return sessionStorage.getItem('hp_token'); } catch (e) { return null; } }
     function setToken(t) { try { t ? sessionStorage.setItem('hp_token', t) : sessionStorage.removeItem('hp_token'); } catch (e) {} }
@@ -2373,8 +2373,8 @@ async function viewCatat(el) {
     return;
   }
   const stokMap = {}; stok.forEach(s => { stokMap[s.GudangID + '|' + s.Kode] = s.Stok; });
-  const last = S.catat, mine = tr.filter(t => t.Oleh === S.user.username).slice(0, 8);
-  el.innerHTML = head('Catat barang', 'Pilih jenis catatan, gudang, dan barang, lalu isi jumlahnya.') +
+  const last = S.catat, mine = tr.filter(t => t.Oleh === S.user.username).slice(0, 5);
+  el.innerHTML = head('Catat barang', 'Satu kali simpan bisa berisi beberapa barang. Barang yang sama boleh ditulis lebih dari satu baris.') +
     `<form class="panel formgrid" id="catatForm">
       <div class="seg" role="radiogroup" aria-labelledby="lblJenis">
         <span class="seglbl" id="lblJenis">Jenis catatan</span>
@@ -2383,10 +2383,8 @@ async function viewCatat(el) {
       </div>
       ${field('Tanggal', `<input type="date" name="tanggal" required max="${today()}" value="${esc(last.tanggal || today())}">`)}
       ${field('Gudang', `<select name="gudang" required>${g.map(x => `<option value="${esc(x.ID)}" ${last.gudang === x.ID ? 'selected' : ''}>${esc(x.Nama)}</option>`).join('')}</select>`)}
-      ${field('Barang', `<select name="barang" required>${b.map(x => `<option value="${esc(x.Kode)}">${esc(x.Nama)} (${esc(x.Kode)})</option>`).join('')}</select>`)}
-      ${field('Jumlah', '<input type="number" name="jumlah" required min="0.001" step="any" inputmode="decimal">')}
-      <p class="hint span2" id="stokHint"></p>
-      <div class="span2">${field('Catatan (opsional)', '<textarea name="catatan" rows="2" maxlength="300" placeholder="Contoh: nomor surat jalan, pemasok, atau penerima"></textarea>')}</div>
+      <div class="span2" id="baris"></div>
+      <div class="span2"><button class="btn ghost" type="button" id="tambahBaris">+ Tambah barang</button></div>
       <p class="err span2" role="alert" hidden></p>
       <div class="span2"><button class="btn" type="submit">Simpan catatan</button></div>
     </form>
@@ -2394,18 +2392,36 @@ async function viewCatat(el) {
     ${table(riwayatCols, mine, 'Anda belum mencatat apa pun.')}`;
 
   const f = $('#catatForm', el), err = $('.err', f);
-  const hint = () => {
-    const br1 = b.find(x => x.Kode === f.barang.value);
-    $('#stokHint', el).textContent = `Stok saat ini di gudang ini: ${num(stokMap[f.gudang.value + '|' + f.barang.value] || 0)} ${br1 ? br1.Satuan : ''}`;
+  const opsiBarang = b.map(x => `<option value="${esc(x.Kode)}">${esc(x.Nama)} (${esc(x.Kode)})</option>`).join('');
+  const list = $('#baris', el);
+  const hint = () => list.querySelectorAll('.baris').forEach((r, i) => {
+    const kode = $('.bKode', r).value, br1 = b.find(x => x.Kode === kode);
+    $('b', r).textContent = `Barang ${i + 1}`;
+    $('.hint', r).textContent = `Stok saat ini di gudang ini: ${num(stokMap[f.gudang.value + '|' + kode] || 0)} ${br1 ? br1.Satuan : ''}`;
+    $('.bHapus', r).hidden = list.children.length === 1;
+  });
+  const tambah = () => {
+    const r = document.createElement('div');
+    r.className = 'baris formgrid';
+    r.innerHTML = `<div class="span2 baris-head"><b></b><button type="button" class="btn ghost small bHapus">Hapus</button></div>
+      ${field('Barang', `<select class="bKode" required>${opsiBarang}</select>`)}
+      ${field('Jumlah', '<input class="bJumlah" type="number" required min="0.001" step="any" inputmode="decimal">')}
+      <p class="hint span2"></p>
+      <div class="span2">${field('Tujuan / catatan (opsional)', '<input class="bCatatan" maxlength="300" placeholder="Contoh: pondasi unit A-01">')}</div>`;
+    $('.bKode', r).onchange = hint;
+    $('.bHapus', r).onclick = () => { r.remove(); hint(); };
+    list.appendChild(r); hint();
   };
-  f.gudang.onchange = hint; f.barang.onchange = hint; hint();
+  f.gudang.onchange = hint;
+  $('#tambahBaris', el).onclick = tambah;
+  tambah();
   f.onsubmit = async e => {
     e.preventDefault();
     if (!f.checkValidity()) { f.reportValidity(); return; }
     const btn = $('[type=submit]', f); btn.disabled = true; err.hidden = true;
     const jenis = f.jenis.value;
     try {
-      await call('apiAddTransaksi', {jenis, tanggal: f.tanggal.value, gudangId: f.gudang.value, kode: f.barang.value, jumlah: f.jumlah.value, catatan: f.catatan.value});
+      await call('apiAddTransaksi', {jenis, tanggal: f.tanggal.value, gudangId: f.gudang.value, items: [...list.children].map(r => ({kode: $('.bKode', r).value, jumlah: $('.bJumlah', r).value, catatan: $('.bCatatan', r).value}))});
       S.catat = {jenis, gudang: f.gudang.value, tanggal: f.tanggal.value};
       toast(jenis === 'Masuk' ? 'Barang masuk tercatat' : 'Barang keluar tercatat');
       await viewCatat(el);

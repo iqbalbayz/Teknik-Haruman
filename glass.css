@@ -58,3 +58,5 @@ progress{accent-color:#34c759}
 }
 @media screen and (prefers-reduced-transparency:reduce){:root{--a:1!important;--frost:none}}
 @media (prefers-reduced-motion:reduce){button,.btn{transition:none!important}}
+.baris{padding:12px 0;border-top:1px solid rgba(60,60,67,.14)}
+.baris-head{display:flex;justify-content:space-between;align-items:center}
