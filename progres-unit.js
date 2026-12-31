@@ -7,7 +7,7 @@ const pct = n => (Number(n) || 0).toFixed(1).replace('.', ',') + '%';
 const bar = n => `<progress max="100" value="${Number(n) || 0}" style="width:120px"></progress> <b>${pct(n)}</b>`;
 const localDate = () => new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
 const monday = s => { const d = new Date(s + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 6) % 7); return d.toISOString().slice(0, 10); };
-let data, user, parsed;
+let data, user, parsed, fProyek = '', fTipe = '';
 const root = () => $('#tab-unit');
 const fail = e => showStatus(e.message || String(e), true);
 
@@ -19,14 +19,15 @@ async function open(u) {
 
 const latest = id => data.laporan.filter(l => l.UnitID === id).sort((a, b) => b.Minggu.localeCompare(a.Minggu))[0];
 const tpl = id => data.template.find(t => t.ID === id);
-const cocok = (t, proyek) => !t.Proyek || t.Proyek.split(',').some(k => proyek.toLowerCase().includes(k.trim().toLowerCase()));
+const cocok = (t, proyek) => t.Proyek.split('|').includes(proyek);
+const opsi = (list, semua, pilih) => `<option value="">${semua}</option>` + [...new Set(list)].sort().map(v => `<option${v === pilih ? ' selected' : ''}>${esc(v)}</option>`).join('');
 
 function list() {
   const manager = user.role === 'manager';
   const rows = data.unit.map(x => {
     const l = latest(x.ID), t = tpl(x.TemplateID);
-    return `<tr><td>${esc(x.Proyek)}</td><td><b>${esc(x.Nama)}</b></td><td>${esc(t && t.Tipe)}</td><td>${bar(l && l.Total)}</td>
-      <td>${l ? esc(l.Minggu) : 'Belum ada'}</td><td><button class="small" data-id="${esc(x.ID)}">${manager ? 'Riwayat' : 'Update'}</button>
+    return `<tr data-p="${esc(x.Proyek)}" data-t="${esc(t && t.Tipe)}"><td>${esc(x.Proyek)}</td><td><b>${esc(x.Nama)}</b></td><td>${esc(t && t.Tipe)}</td><td>${bar(l && l.Total)}</td>
+      <td>${l ? esc(l.Minggu) : 'Belum ada'}</td><td>${manager ? '' : `<button class="small" data-id="${esc(x.ID)}">Update</button> `}<button class="small secondary" data-hist="${esc(x.ID)}">Riwayat</button>
       ${manager ? `<button class="small danger" data-del="${esc(x.ID)}">Hapus</button>` : ''}</td></tr>`;
   }).join('');
   root().innerHTML = (manager ? `
@@ -38,29 +39,40 @@ function list() {
     <div class="card"><h3>RAB upah (acuan penilaian progres)</h3>
       <p>Unduh contoh, isi sesuai proyek, lalu upload. Staff menilai progres tiap pekerjaan berdasarkan bobot dari RAB ini.</p>
       <p><a class="dl" href="contoh-RAB-upah.xlsx" download>Unduh contoh Excel RAB</a></p>
-      <ul>${data.template.filter(t => t.Aktif === 'Y').map(t => `<li><b>${esc(t.Tipe)}</b> – ${t.items.length} pekerjaan, proyek: ${esc(t.Proyek || 'semua')}
-        <button class="small secondary" data-proyek="${esc(t.ID)}">Ubah proyek</button></li>`).join('')}</ul>
-      <label>Nama tipe</label><input id="tTipe" placeholder="45/90">
-      <label>Berlaku untuk proyek (kata kunci dipisah koma, kosong = semua)</label><input id="tProyek" placeholder="Residence, Nirwana">
+      <ul>${data.template.filter(t => t.Aktif === 'Y' && t.Proyek).map(t => `<li><b>${esc(t.Tipe)}</b> – ${esc(t.Proyek.split('|').join(', '))} (${t.items.length} pekerjaan)</li>`).join('')}</ul>
+      <p>${data.proyek.filter(p => !data.template.some(t => t.Aktif === 'Y' && cocok(t, p))).map(p => `<b>${esc(p)}</b> belum punya RAB.`).join(' ')}</p>
+      <label>Lokasi proyek</label><select id="tProyek"><option value="">Pilih lokasi proyek</option>${data.proyek.map(p => `<option>${esc(p)}</option>`).join('')}</select>
+      <label>Tipe unit</label><input id="tTipe" placeholder="45/90">
       <label>Upload file RAB upah (.xlsx)</label><input id="tFile" type="file" accept=".xlsx,.xls">
       <div id="tInfo"></div><button id="tSave" disabled>Simpan tipe</button></div>` : '') + `
-    <div class="card"><h3>Progres unit rumah</h3><div style="overflow:auto"><table><thead><tr><th>Proyek</th><th>Unit</th><th>Tipe</th><th>Progres</th><th>Minggu terakhir</th><th></th></tr></thead>
+    <div class="card"><h3>Progres unit rumah</h3>
+      <label>Lokasi proyek</label><select id="fProyek">${opsi(data.unit.map(x => x.Proyek), 'Semua lokasi', fProyek)}</select>
+      <label>Tipe bangunan</label><select id="fTipe">${opsi(data.unit.map(x => (tpl(x.TemplateID) || {}).Tipe).filter(Boolean), 'Semua tipe', fTipe)}</select>
+      <p id="fInfo"></p><div style="overflow:auto"><table><thead><tr><th>Proyek</th><th>Unit</th><th>Tipe</th><th>Progres</th><th>Minggu terakhir</th><th></th></tr></thead>
       <tbody>${rows || '<tr><td colspan="6">Belum ada unit. Manager menambahkannya dari menu ini.</td></tr>'}</tbody></table></div></div>
     <div id="uDetail"></div>`;
 
-  root().querySelectorAll('[data-id]').forEach(b => b.onclick = () => manager ? history(b.dataset.id) : form(b.dataset.id, localDate()));
+  root().querySelectorAll('[data-id]').forEach(b => b.onclick = () => form(b.dataset.id, localDate()));
+  root().querySelectorAll('[data-hist]').forEach(b => b.onclick = () => history(b.dataset.hist));
+  const saring = () => {
+    fProyek = $('#fProyek').value; fTipe = $('#fTipe').value;
+    let n = 0;
+    root().querySelectorAll('tr[data-p]').forEach(r => {
+      r.hidden = !!((fProyek && r.dataset.p !== fProyek) || (fTipe && r.dataset.t !== fTipe));
+      if (!r.hidden) n++;
+    });
+    $('#fInfo').textContent = `${n} dari ${data.unit.length} unit ditampilkan.`;
+    $('#uDetail').innerHTML = '';
+  };
+  $('#fProyek').onchange = $('#fTipe').onchange = saring; saring();
   if (!manager) return;
   const fill = () => $('#uTipe').innerHTML = data.template.filter(t => t.Aktif === 'Y' && cocok(t, $('#uProyek').value))
     .map(t => `<option value="${esc(t.ID)}">${esc(t.Tipe)}</option>`).join('') || '<option value="">Tidak ada tipe untuk proyek ini</option>';
   $('#uProyek').onchange = fill; fill();
   $('#uAdd').onclick = e => save(e.target, 'apiAddUnit', { proyek: $('#uProyek').value, template: $('#uTipe').value, nama: $('#uNama').value });
   root().querySelectorAll('[data-del]').forEach(b => b.onclick = () => confirm('Hapus unit ini dari daftar?') && save(b, 'apiHapusUnit', b.dataset.del));
-  root().querySelectorAll('[data-proyek]').forEach(b => b.onclick = () => {
-    const v = prompt('Kata kunci proyek, pisahkan dengan koma (kosong = semua):', tpl(b.dataset.proyek).Proyek);
-    if (v !== null) save(b, 'apiUbahProyekTipe', b.dataset.proyek, v);
-  });
   $('#tFile').onchange = readExcel;
-  $('#tSave').onclick = e => save(e.target, 'apiSaveTemplate', { tipe: $('#tTipe').value, proyek: $('#tProyek').value, items: parsed });
+  $('#tSave').onclick = e => (!$('#tProyek').value || !$('#tTipe').value.trim()) ? fail(new Error('Pilih lokasi proyek dan isi tipe unit.')) : save(e.target, 'apiSaveTemplate', { tipe: $('#tTipe').value, proyek: $('#tProyek').value, items: parsed });
 }
 
 async function save(btn, fn, ...args) {
@@ -147,10 +159,13 @@ function form(id, date) {
 
 function history(id) {
   const rows = data.laporan.filter(l => l.UnitID === id).sort((a, b) => a.Minggu.localeCompare(b.Minggu));
-  $('#uDetail').innerHTML = `<div class="card"><h3>Riwayat ${esc(data.unit.find(u => u.ID === id).Nama)}</h3><table>
+  const x = data.unit.find(u => u.ID === id), t = tpl(x.TemplateID);
+  const rinci = rows.slice().reverse().map(l => `<details><summary>Rincian minggu ${esc(l.Minggu)} (${pct(l.Total)})</summary><table><tbody>${
+    t.items.map((it, i) => `<tr><td>${esc(it.kelompok)}</td><td>${esc(it.nama)}</td><td>${pct(l.nilai[i])}</td></tr>`).join('')}</tbody></table></details>`).join('');
+  $('#uDetail').innerHTML = `<div class="card"><h3>Riwayat ${esc(x.Nama)} (${esc(t.Tipe)})</h3><div style="overflow:auto"><table>
     <thead><tr><th>Minggu</th><th>Prestasi minggu ini</th><th>Akumulasi</th><th>Oleh</th><th>Catatan</th></tr></thead><tbody>${
     rows.map((l, i) => `<tr><td>${esc(l.Minggu)}</td><td>${pct(l.Total - (i ? rows[i - 1].Total : 0))}</td><td>${bar(l.Total)}</td><td>${esc(l.Oleh)}</td><td>${esc(l.Catatan)}</td></tr>`).join('') ||
-    '<tr><td colspan="5">Belum ada laporan.</td></tr>'}</tbody></table></div>`;
+    '<tr><td colspan="5">Belum ada laporan.</td></tr>'}</tbody></table></div>${rinci}</div>`;
   $('#uDetail').scrollIntoView();
 }
 

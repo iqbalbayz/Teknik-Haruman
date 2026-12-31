@@ -1105,7 +1105,7 @@ const GUDANG_API = {
   apiListGudang: apiListGudang, apiListBarang: apiListBarang, apiAddTransaksi: apiAddTransaksi,
   apiListTransaksi: apiListTransaksi, apiStok: apiStok, apiListPekerjaan: apiListPekerjaan,
   apiSavePekerjaan: apiSavePekerjaan, apiAddProgres: apiAddProgres,
-  apiProgresData: apiProgresData, apiSaveTemplate: apiSaveTemplate, apiUbahProyekTipe: apiUbahProyekTipe,
+  apiProgresData: apiProgresData, apiSaveTemplate: apiSaveTemplate,
   apiAddUnit: apiAddUnit, apiHapusUnit: apiHapusUnit, apiSaveProgresUnit: apiSaveProgresUnit
 };
 
@@ -1201,9 +1201,17 @@ function stokMasukDariPengajuan_(idPengajuan, actor) {
   });
 }
 
+// Logistik hanya boleh mengakses gudang tempat ia ditugaskan; role lain semua gudang.
+function bolehGudang_(me) {
+  if (me.Role !== 'logistik') return function () { return true; };
+  const ids = getLocations().filter(function (l) { return isAssignedLogistik_(l, me.Username); }).map(function (l) { return l.idLokasi; });
+  return function (id) { return ids.indexOf(String(id)) >= 0; };
+}
+
 function apiListGudang(token) {
-  return guard_(token, ['manager', 'staff'], function () {
-    return readAll_('Gudang').map(clean_);
+  return guard_(token, ['manager', 'staff', 'logistik'], function (me) {
+    const boleh = bolehGudang_(me);
+    return readAll_('Gudang').filter(function (g) { return boleh(g.ID); }).map(clean_);
   });
 }
 
@@ -1211,7 +1219,7 @@ function apiListGudang(token) {
 /* ============================== Barang ============================== */
 
 function apiListBarang(token) {
-  return guard_(token, ['manager', 'staff'], function () {
+  return guard_(token, ['manager', 'staff', 'logistik'], function () {
     return readAll_('Barang').map(clean_);
   });
 }
@@ -1220,7 +1228,7 @@ function apiListBarang(token) {
 /* =========================== Barang masuk/keluar =========================== */
 
 function apiAddTransaksi(token, d) {
-  return guard_(token, ['staff'], function (me) {
+  return guard_(token, ['staff', 'logistik'], function (me) {
     d = d || {};
     const jenis = d.jenis === 'Masuk' || d.jenis === 'Keluar' ? d.jenis : '';
     if (!jenis) fail_('Pilih jenis catatan: barang masuk atau keluar.');
@@ -1233,6 +1241,7 @@ function apiAddTransaksi(token, d) {
     return withLock_(function () {
       const g = readAll_('Gudang').filter(function (x) { return x.ID === d.gudangId; })[0];
       if (!g || g.Aktif !== 'Y') fail_('Gudang tidak ditemukan atau sudah nonaktif.');
+      if (!bolehGudang_(me)(g.ID)) fail_('Anda tidak ditugaskan di gudang ini.');
       const b = readAll_('Barang').filter(function (x) { return x.Kode === d.kode; })[0];
       if (!b || b.Aktif !== 'Y') fail_('Barang tidak ditemukan atau sudah nonaktif.');
 
@@ -1251,10 +1260,11 @@ function apiAddTransaksi(token, d) {
 }
 
 function apiListTransaksi(token) {
-  return guard_(token, ['manager', 'staff'], function () {
+  return guard_(token, ['manager', 'staff', 'logistik'], function (me) {
+    const boleh = bolehGudang_(me);
     const gd = byKey_(readAll_('Gudang'), 'ID');
     const br = byKey_(readAll_('Barang'), 'Kode');
-    return readAll_('Transaksi').slice(-500).reverse().map(function (t) {
+    return readAll_('Transaksi').filter(function (t) { return boleh(t.GudangID); }).slice(-500).reverse().map(function (t) {
       return {
         ID: t.ID, Waktu: t.Waktu, Tanggal: t.Tanggal, GudangID: t.GudangID,
         Gudang: (gd[t.GudangID] || {}).Nama || t.GudangID,
@@ -1266,11 +1276,12 @@ function apiListTransaksi(token) {
 }
 
 function apiStok(token) {
-  return guard_(token, ['manager', 'staff'], function () {
+  return guard_(token, ['manager', 'staff', 'logistik'], function (me) {
+    const boleh = bolehGudang_(me);
     const m = stockMap_();
     const gd = byKey_(readAll_('Gudang'), 'ID');
     const br = byKey_(readAll_('Barang'), 'Kode');
-    return Object.keys(m).map(function (k) {
+    return Object.keys(m).filter(function (k) { return boleh(k.split('|')[0]); }).map(function (k) {
       const p = k.split('|'), x = m[k];
       return {
         GudangID: p[0], Gudang: (gd[p[0]] || {}).Nama || p[0],
@@ -1597,13 +1608,29 @@ function daftarProyek_() {
   return all.filter(function (p, i) { return p && all.indexOf(p) === i; });
 }
 
-function cocokProyek_(kunci, proyek) {
-  return !kunci || String(kunci).split(',').some(function (k) { return proyek.toLowerCase().indexOf(k.trim().toLowerCase()) >= 0; });
+function cocokProyek_(daftar, proyek) {
+  return String(daftar).split('|').indexOf(proyek) >= 0;
+}
+
+// Sekali saja: penugasan lama berbasis kata kunci diubah menjadi nama proyek yang pasti.
+function migrasiProyekRab_() {
+  const props = PropertiesService.getScriptProperties(), all = daftarProyek_();
+  if (props.getProperty('rabProyek') || !all.length) return;
+  withLock_(function () {
+    if (props.getProperty('rabProyek')) return;
+    readAll_('Template_RAB').forEach(function (t) {
+      const kunci = String(t.Proyek).split(',').map(function (k) { return k.trim().toLowerCase(); });
+      t.Proyek = all.filter(function (p) { return kunci.some(function (k) { return p.toLowerCase().indexOf(k) >= 0; }); }).join('|');
+      setRow_('Template_RAB', t);
+    });
+    props.setProperty('rabProyek', '1');
+  });
 }
 
 function apiProgresData(token) {
   return guard_(token, ['manager', 'staff'], function () {
     seedTemplate_();
+    migrasiProyekRab_();
     return {
       proyek: daftarProyek_(),
       template: readAll_('Template_RAB').map(function (t) { return { ID: t.ID, Tipe: String(t.Tipe), Proyek: String(t.Proyek), Aktif: t.Aktif, items: JSON.parse(t.Items) }; }),
@@ -1623,22 +1650,16 @@ function apiSaveTemplate(token, d) {
     if (json.length > 49000) fail_('RAB terlalu besar.');
     return withLock_(function () {
       seedTemplate_();
-      // Unit lama tetap memakai versi RAB-nya; unit baru memakai versi terbaru.
+      const proyek = String(d.proyek || '');
+      if (daftarProyek_().indexOf(proyek) < 0) fail_('Pilih lokasi proyek untuk RAB ini.');
+      // Hanya RAB proyek + tipe yang sama yang digantikan. Unit lama tetap memakai versi RAB-nya.
       readAll_('Template_RAB').forEach(function (t) {
-        if (t.Aktif === 'Y' && String(t.Tipe).toLowerCase() === tipe.toLowerCase()) { t.Aktif = 'N'; setRow_('Template_RAB', t); }
+        if (t.Aktif !== 'Y' || String(t.Tipe).toLowerCase() !== tipe.toLowerCase() || !cocokProyek_(t.Proyek, proyek)) return;
+        const sisa = String(t.Proyek).split('|').filter(function (p) { return p !== proyek; });
+        if (sisa.length) t.Proyek = sisa.join('|'); else t.Aktif = 'N';
+        setRow_('Template_RAB', t);
       });
-      appendObj_('Template_RAB', { ID: nextId_('Template_RAB', 'RAB-'), Tipe: tipe, Proyek: String(d.proyek || '').trim(), Items: json, Aktif: 'Y', Oleh: user.Username });
-    });
-  });
-}
-
-function apiUbahProyekTipe(token, id, proyek) {
-  return guard_(token, ['manager'], function () {
-    return withLock_(function () {
-      const t = byKey_(readAll_('Template_RAB'), 'ID')[id];
-      if (!t) fail_('Tipe tidak ditemukan.');
-      t.Proyek = String(proyek || '').trim();
-      setRow_('Template_RAB', t);
+      appendObj_('Template_RAB', { ID: nextId_('Template_RAB', 'RAB-'), Tipe: tipe, Proyek: proyek, Items: json, Aktif: 'Y', Oleh: user.Username });
     });
   });
 }
