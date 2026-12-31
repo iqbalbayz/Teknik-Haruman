@@ -35,12 +35,14 @@ function list() {
       <label>Tipe rumah</label><select id="uTipe"></select>
       <label>Nama unit (pisahkan dengan koma untuk beberapa unit)</label><input id="uNama" placeholder="A-01, A-02">
       <button id="uAdd">Tambah unit</button></div>
-    <div class="card"><h3>Tipe rumah dari Excel RAB</h3>
+    <div class="card"><h3>RAB upah (acuan penilaian progres)</h3>
+      <p>Unduh contoh, isi sesuai proyek, lalu upload. Staff menilai progres tiap pekerjaan berdasarkan bobot dari RAB ini.</p>
+      <p><a class="dl" href="contoh-RAB-upah.xlsx" download>Unduh contoh Excel RAB</a></p>
       <ul>${data.template.filter(t => t.Aktif === 'Y').map(t => `<li><b>${esc(t.Tipe)}</b> – ${t.items.length} pekerjaan, proyek: ${esc(t.Proyek || 'semua')}
         <button class="small secondary" data-proyek="${esc(t.ID)}">Ubah proyek</button></li>`).join('')}</ul>
       <label>Nama tipe</label><input id="tTipe" placeholder="45/90">
       <label>Berlaku untuk proyek (kata kunci dipisah koma, kosong = semua)</label><input id="tProyek" placeholder="Residence, Nirwana">
-      <label>File Excel (.xlsx) dengan format RAB yang sama</label><input id="tFile" type="file" accept=".xlsx,.xls">
+      <label>Upload file RAB upah (.xlsx)</label><input id="tFile" type="file" accept=".xlsx,.xls">
       <div id="tInfo"></div><button id="tSave" disabled>Simpan tipe</button></div>` : '') + `
     <div class="card"><h3>Progres unit rumah</h3><div style="overflow:auto"><table><thead><tr><th>Proyek</th><th>Unit</th><th>Tipe</th><th>Progres</th><th>Minggu terakhir</th><th></th></tr></thead>
       <tbody>${rows || '<tr><td colspan="6">Belum ada unit. Manager menambahkannya dari menu ini.</td></tr>'}</tbody></table></div></div>
@@ -76,26 +78,32 @@ function loadXlsx() {
   });
 }
 
-// Membaca tabel: NO. | URAIAN PEKERJAAN | VOL. | SATUAN | HARGA UPAH | TOTAL HARGA
+// Membaca tabel: NO. | URAIAN PEKERJAAN | VOLUME | SATUAN | HARGA SATUAN | HARGA TOTAL | PERSENTASE PEKERJAAN
+// Format lama (VOL. | HARGA UPAH | TOTAL HARGA) tetap bisa dibaca.
 function parseRab(rows) {
   const up = v => String(v == null ? '' : v).trim().toUpperCase();
   const h = rows.findIndex(r => r.some(c => up(c) === 'URAIAN PEKERJAAN'));
   if (h < 0) throw new Error('Kolom "URAIAN PEKERJAAN" tidak ditemukan.');
-  const col = name => rows[h].findIndex(c => up(c).startsWith(name));
-  const cNo = col('NO'), cName = col('URAIAN'), cVol = col('VOL'), cTot = col('TOTAL');
-  if (cNo < 0 || cVol < 0 || cTot < 0) throw new Error('Kolom NO., VOL., atau TOTAL HARGA tidak ditemukan.');
-  const items = []; let group = '', parent = '';
+  const head = Array.from(rows[h], up);
+  const col = re => head.findIndex(c => re.test(c));
+  const cNo = col(/^NO/), cName = col(/^URAIAN/), cVol = col(/^VOL/), cPrice = col(/^HARGA (SATUAN|UPAH)/),
+    cTot = col(/TOTAL/), cPct = col(/^(PERSEN|BOBOT)/);
+  if (cNo < 0 || cVol < 0 || cTot < 0) throw new Error('Kolom NO., VOLUME, atau HARGA TOTAL tidak ditemukan.');
+  const items = [], persen = []; let group = '', parent = '';
   for (let i = h + 1; i < rows.length; i++) {
     const r = rows[i] || [], no = up(r[cNo]), name = String(r[cName] || '').trim();
     if (no.startsWith('JUMLAH')) break;
     if (!name) continue;
-    const child = name.startsWith('-'), empty = !r[cVol] && !r[cTot];
+    const child = name.startsWith('-'), empty = !r[cVol] && !r[cTot] && !r[cPct];
     if (empty && /^[IVXL]+$/.test(no)) { group = name; parent = ''; continue; }
     if (empty && !child && String((rows[i + 1] || [])[cName] || '').trim().startsWith('-')) { parent = name; continue; }
     if (!child) parent = '';
-    items.push({ kelompok: group, nama: child ? parent + ' - ' + name.replace(/^-\s*/, '') : name, bobot: Number(r[cTot]) || 0 });
+    items.push({ kelompok: group, nama: child ? parent + ' - ' + name.replace(/^-\s*/, '') : name, bobot: Number(r[cTot]) || (Number(r[cVol]) || 0) * (Number(r[cPrice]) || 0) });
+    persen.push(Number(r[cPct]) || 0);
   }
-  if (!items.some(x => x.bobot > 0)) throw new Error('TOTAL HARGA kosong, bobot tidak bisa dihitung.');
+  // Tanpa harga sama sekali: pakai kolom persentase sebagai bobot.
+  if (!items.some(x => x.bobot > 0)) items.forEach((x, i) => x.bobot = persen[i]);
+  if (!items.some(x => x.bobot > 0)) throw new Error('Harga total dan persentase kosong, bobot tidak bisa dihitung.');
   return items;
 }
 

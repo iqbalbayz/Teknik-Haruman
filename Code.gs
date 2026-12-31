@@ -1050,10 +1050,9 @@ function getLogisticsRequests(actorUsername) {
 }
 
 // Logistik mengonfirmasi barang sudah datang, disertai keterangan.
-function confirmArrival(actorUsername, idPengajuan, keterangan) {
+function confirmArrival(actorUsername, idPengajuan, keterangan, diterima) {
   const actor = verifyActor(actorUsername, 'logistik');
   const note = String(keterangan || '').trim();
-  if (!note) throw new Error('Keterangan kedatangan wajib diisi.');
   const now = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm:ss');
   changeRequestStatus_(idPengajuan, (current, set, get) => {
     const loc = resolveRequestLocation_(cellText(get('ID_Lokasi_Pengiriman')), cellText(get('Lokasi_Pengiriman')), getLocations());
@@ -1061,10 +1060,24 @@ function confirmArrival(actorUsername, idPengajuan, keterangan) {
       throw new Error('Anda tidak ditugaskan di gudang tujuan pengajuan ini' + (loc ? ' (' + loc.namaLokasi + ')' : '') + '. Hubungi manager.');
     }
     if (current !== 'Disetujui') throw new Error('Hanya pengajuan berstatus Disetujui yang bisa dikonfirmasi.');
+    // Jumlah datang disimpan terpisah; jumlah yang diajukan tidak diubah.
+    const items = JSON.parse(get('Rincian_JSON') || '[]');
+    const selisih = [];
+    if (diterima !== undefined && diterima !== null) {
+      if (!Array.isArray(diterima) || diterima.length !== items.length) throw new Error('Data jumlah datang tidak sesuai.');
+      items.forEach((it, i) => {
+        const n = r3_(Number(diterima[i]));
+        if (String(diterima[i]).trim() === '' || !isFinite(n) || n < 0) throw new Error('Jumlah datang untuk item ' + (i + 1) + ' tidak valid.');
+        it.jumlahDiterima = n;
+        if (n !== Number(it.jumlah)) selisih.push((it.namaBarang || it.kodeBarang) + ': diajukan ' + it.jumlah + ', datang ' + n + ' ' + (it.satuan || ''));
+      });
+    }
+    if (selisih.length && !note) throw new Error('Jumlah tidak sesuai. Isi keterangan alasannya.');
+    set('Rincian_JSON', JSON.stringify(items));
     set('Status_Pengajuan', 'Selesai');
     set('Konfirmasi_Oleh', actor.nama + ' (Logistik)');
     set('Waktu_Konfirmasi', now);
-    set('Keterangan_Kedatangan', note);
+    set('Keterangan_Kedatangan', [selisih.length ? 'Selisih (' + selisih.join('; ') + ')' : 'Diterima lengkap', note].filter(String).join('. '));
   });
   const n = stokMasukDariPengajuan_(idPengajuan, actor);
   return { message: 'Kedatangan barang untuk ' + idPengajuan + ' dikonfirmasi. ' + n + ' barang masuk ke stok gudang.' };
@@ -1177,7 +1190,7 @@ function stokMasukDariPengajuan_(idPengajuan, actor) {
     const loc = resolveRequestLocation_(req.idLokasiPengiriman, req.lokasiPengiriman, getLocations());
     let n = 0;
     req.items.forEach(function (it) {
-      const jumlah = r3_(Number(it.jumlah));
+      const jumlah = r3_(Number(it.jumlahDiterima !== undefined ? it.jumlahDiterima : it.jumlah));
       if (!it.kodeBarang || !(jumlah > 0)) return;
       appendObj_('Transaksi', { ID: nextId_('Transaksi', 'TR-'), Waktu: now_(), Tanggal: today_(), GudangID: loc.idLokasi,
         Kode: String(it.kodeBarang), Jenis: 'Masuk', Jumlah: jumlah,

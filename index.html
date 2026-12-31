@@ -263,7 +263,7 @@ dialog::backdrop{background:rgba(15,46,72,.55)}
 }
 #view{padding:0;max-width:none}
 </style>
-<link rel="stylesheet" href="glass.css">
+<link rel="stylesheet" href="glass.css?v=ios27">
 </head>
 <body>
   <header class="topbar">
@@ -783,7 +783,7 @@ dialog::backdrop{background:rgba(15,46,72,.55)}
   <script>
     /* ===== Adapter: meniru google.script.run agar kode lama tetap jalan di GitHub Pages ===== */
     // GANTI dengan URL Web App Apps Script Anda (berakhiran /exec)
-    const API_URL = 'https://script.google.com/macros/s/AKfycbzQqMjAH4R3rHO9ITT4coZG_8IfqzEvue4egDzc-iWo-N--6AmDTuyNKdJXzpyxsRbg/exec';
+    const API_URL = 'https://script.google.com/macros/s/AKfycbxpx-fDJgcFZ8DsJXNl6q1ZOsTAZ7xTpOHFFUPKXF8-qSsr1jaTEDvC-9nuRIT50eYT/exec';
 
     function getToken() { try { return sessionStorage.getItem('hp_token'); } catch (e) { return null; } }
     function setToken(t) { try { t ? sessionStorage.setItem('hp_token', t) : sessionStorage.removeItem('hp_token'); } catch (e) {} }
@@ -860,6 +860,11 @@ dialog::backdrop{background:rgba(15,46,72,.55)}
         .withFailureHandler(err => showStatus(err.message || 'Terjadi kesalahan saat login.', true))
         .loginUser(u, p);
     }
+
+    // Tekan Enter di form login = klik tombol Masuk.
+    document.querySelector('#loginView form').addEventListener('keydown', e => {
+      if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); e.currentTarget.requestSubmit(); }
+    });
 
     function masuk(user) {
       currentUser = user;
@@ -1655,7 +1660,7 @@ dialog::backdrop{background:rgba(15,46,72,.55)}
         <strong>Supplier:</strong> ${esc(h.supplier || '-')} | <strong>Lokasi Pengiriman:</strong> ${esc(h.lokasiPengiriman || '-')} | <strong>Status:</strong> ${chip(h.statusPengajuan)}<br/>
         <strong>Catatan:</strong> ${esc(h.catatan || '-')}`;
       document.getElementById('detailItemsBody').innerHTML = (h.items || []).map((it, i) =>
-        `<tr><td>${i + 1}</td><td>${esc(it.kodeBarang)}</td><td>${esc(it.namaBarang)}</td><td>${esc(it.kategori)}</td><td>${esc(it.spesifikasi || '-')}</td><td>${esc(it.jumlah)}</td><td>${esc(it.satuan)}</td>` +
+        `<tr><td>${i + 1}</td><td>${esc(it.kodeBarang)}</td><td>${esc(it.namaBarang)}</td><td>${esc(it.kategori)}</td><td>${esc(it.spesifikasi || '-')}</td><td>${esc(it.jumlah)}${it.jumlahDiterima !== undefined && it.jumlahDiterima !== Number(it.jumlah) ? `<br/><b class="beda">datang ${esc(it.jumlahDiterima)}</b>` : ''}</td><td>${esc(it.satuan)}</td>` +
         (mgr ? `<td><input type="number" class="price-in harga-in" data-i="${i}" min="0" step="any" placeholder="-" value="${it.hargaSatuan === undefined || it.hargaSatuan === null ? '' : esc(it.hargaSatuan)}" oninput="updatePriceTotals()" /></td><td class="num" id="sub${i}">-</td>` : '') +
         '</tr>').join('') +
         (mgr ? '<tr><td colspan="8" class="num"><b>Total</b></td><td class="num" id="grandTotal"></td></tr>' : '');
@@ -1681,7 +1686,12 @@ dialog::backdrop{background:rgba(15,46,72,.55)}
           <button type="button" class="success" onclick="submitDecision('Disetujui')">Setujui</button>`;
       }
       if (currentUser.role === 'logistik' && h.statusPengajuan === 'Disetujui') {
-        box += '<div class="form-group" style="margin-top:12px"><label for="arrivalNote">Keterangan kedatangan (wajib)</label><textarea id="arrivalNote" rows="2" placeholder="Contoh: Diterima lengkap, 1 sak semen sobek"></textarea></div>';
+        box += '<div class="arrival"><h3>Jumlah barang yang datang</h3><p class="muted">Ubah angka bila tidak sesuai pengajuan. Stok gudang mengikuti angka ini.</p>' +
+          (h.items || []).map((it, i) => `<div class="arr-row"><div><b>${esc(it.namaBarang)}</b><small>Diajukan ${esc(it.jumlah)} ${esc(it.satuan)}</small></div>
+            <div class="stepper"><button type="button" class="secondary" onclick="stepQty(${i},-1)" aria-label="Kurangi">−</button>
+            <input class="qty-in" type="number" inputmode="decimal" min="0" step="any" data-req="${esc(it.jumlah)}" value="${esc(it.jumlah)}" oninput="markQty(this)" aria-label="Jumlah datang ${esc(it.namaBarang)}" />
+            <button type="button" class="secondary" onclick="stepQty(${i},1)" aria-label="Tambah">+</button></div></div>`).join('') + '</div>';
+        box += '<div class="form-group" style="margin-top:12px"><label for="arrivalNote">Keterangan (wajib jika jumlah tidak sesuai)</label><textarea id="arrivalNote" rows="2" placeholder="Contoh: Diterima lengkap, 1 sak semen sobek"></textarea></div>';
         btns += '<button type="button" class="success" onclick="submitArrival()">Konfirmasi barang diterima</button>';
       }
       document.getElementById('detailDecision').innerHTML = box;
@@ -1782,10 +1792,21 @@ dialog::backdrop{background:rgba(15,46,72,.55)}
       });
     }
 
+    function markQty(el) { el.closest('.arr-row').classList.toggle('diff', Number(el.value) !== Number(el.dataset.req)); }
+    function stepQty(i, d) {
+      const el = document.querySelectorAll('.qty-in')[i];
+      el.value = Math.max(0, Math.round((Number(el.value) + d) * 1000) / 1000);
+      markQty(el);
+    }
+
     function submitArrival() {
       const note = (document.getElementById('arrivalNote').value || '').trim();
-      if (!note) {
-        showStatus('Isi keterangan kedatangan terlebih dahulu.', true);
+      const inputs = Array.from(document.querySelectorAll('.qty-in'));
+      const bad = inputs.find(el => el.value.trim() === '' || !(Number(el.value) >= 0));
+      if (bad) { showStatus('Isi jumlah datang dengan angka 0 atau lebih.', true); bad.focus(); return; }
+      const qty = inputs.map(el => Number(el.value));
+      if (!note && inputs.some(el => Number(el.value) !== Number(el.dataset.req))) {
+        showStatus('Jumlah tidak sesuai. Isi keterangan alasannya.', true);
         document.getElementById('arrivalNote').focus();
         return;
       }
@@ -1794,7 +1815,7 @@ dialog::backdrop{background:rgba(15,46,72,.55)}
       google.script.run
         .withSuccessHandler(res => { showStatus(res.message, false); closeDetailModal(); loadLogistics(); })
         .withFailureHandler(err => { lockActions(false); showStatus(err.message, true); })
-        .confirmArrival(currentUser.username, currentDetail.idPengajuan, note);
+        .confirmArrival(currentUser.username, currentDetail.idPengajuan, note, qty);
     }
 
     function csvCell(v) {
@@ -2229,7 +2250,7 @@ dialog::backdrop{background:rgba(15,46,72,.55)}
       return String(str || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
     }
   </script>
-<script src="progres-unit.js"></script>
+<script src="progres-unit.js?v=2"></script>
 <dialog id="dlg"></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
 <script>
@@ -2508,6 +2529,16 @@ window.Gudang = {
   reset() { S.user = null; S.data = {}; S.catat = {}; document.getElementById('view').replaceChildren(); },
   password: pwDialog
 };
+})();
+</script>
+<label class="glass-slider">Tampilan kaca: jernih<input type="range" id="glassRange" min="30" max="95">pekat</label>
+<script>
+(function () {
+  const r = document.getElementById('glassRange');
+  const set = v => document.documentElement.style.setProperty('--a', v / 100);
+  try { r.value = localStorage.getItem('hp_glass') || 68; } catch (e) { r.value = 68; }
+  set(r.value);
+  r.oninput = () => { set(r.value); try { localStorage.setItem('hp_glass', r.value); } catch (e) {} };
 })();
 </script>
 <script>if (getToken()) google.script.run.withSuccessHandler(masuk).me();</script>

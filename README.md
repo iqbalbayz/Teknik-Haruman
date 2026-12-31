@@ -11,4 +11,4 @@
 Berjalan sendiri pada akses pertama setelah daftar kolom di Code.gs berubah. Manual: menu Haruman > Susun sheet otomatis (muat ulang spreadsheet dulu).
 
 ## Progres unit rumah
-Upload juga progres-unit.js bersama index.html. Manager menambah unit dan tipe (upload Excel RAB); staff mengisi progres mingguan.
+Upload juga progres-unit.js bersama index.html. Upload juga glass.css dan contoh-RAB-upah.xlsx. Manager menambah unit dan tipe (upload Excel RAB); staff mengisi progres mingguan.
