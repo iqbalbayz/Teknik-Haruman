@@ -263,7 +263,8 @@ dialog::backdrop{background:rgba(15,46,72,.55)}
 }
 #view{padding:0;max-width:none}
 </style>
-<link rel="stylesheet" href="glass.css?v=4">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="glass.css?v=5">
 </head>
 <body>
   <header class="topbar">
@@ -280,19 +281,28 @@ dialog::backdrop{background:rgba(15,46,72,.55)}
     <div id="globalStatus" class="status-inline"></div>
 
     <!-- LOGIN VIEW -->
-    <section id="loginView" class="card login-card">
-      <h2 style="margin-top:0;color:var(--navy)">Teknik Haruman Property</h2>
-      <form onsubmit="handleLogin(event)">
-        <div class="form-group">
-          <label for="loginUsername">Username</label>
-          <input id="loginUsername" type="text" required autocomplete="username" />
+    <section id="loginView" class="login-split">
+      <div class="ls-brand">
+        <div><small>SISTEM OPERASIONAL PROYEK</small><b>Teknik Haruman Property</b></div>
+        <div>
+          <h1>Pengajuan Material, Anggaran &amp; Gudang dalam Satu Alur Ringkas</h1>
+          <p>Kelola pengajuan material lapangan, progres unit rumah, persetujuan manajer, hingga konfirmasi kedatangan logistik secara akurat.</p>
+          <div class="ls-facts"><div><b>4 Peran</b>Staff, Logistik, Manager, Super Admin</div><div><b>Terpadu</b>Sinkronisasi stok &amp; progres unit</div></div>
         </div>
-        <div class="form-group">
-          <label for="loginPassword">Password</label>
-          <input id="loginPassword" type="password" required autocomplete="current-password" />
-        </div>
-        <button type="submit" style="width:100%">Masuk</button>
-      </form>
+        <p>Gunakan akun yang terdaftar oleh Super Admin untuk masuk ke ruang kerja peran Anda.</p>
+      </div>
+      <div class="ls-side"><div class="ls-card">
+        <h2>Masuk ke Workspace</h2>
+        <p>Masukkan username dan password Anda untuk melanjutkan.</p>
+        <form onsubmit="handleLogin(event)">
+          <div class="form-group"><label for="loginUsername">Username</label>
+            <input id="loginUsername" type="text" required autocomplete="username" placeholder="Masukkan username" /></div>
+          <div class="form-group"><label for="loginPassword">Password</label>
+            <div class="ls-pwd"><input id="loginPassword" type="password" required autocomplete="current-password" placeholder="Masukkan password" />
+              <button type="button" class="secondary" onclick="const p=document.getElementById('loginPassword');p.type=p.type==='password'?'text':'password';this.textContent=p.type==='password'?'Lihat':'Tutup'">Lihat</button></div></div>
+          <button type="submit" style="width:100%">Masuk</button>
+        </form>
+      </div></div>
     </section>
 
     <!-- APP VIEW -->
