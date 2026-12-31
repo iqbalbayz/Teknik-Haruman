@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Teknik Haruman Property</title>
+  <title>Haruman Property</title>
   <style>
     :root {
       --navy: #1b365d;
@@ -263,12 +263,13 @@ dialog::backdrop{background:rgba(15,46,72,.55)}
 }
 #view{padding:0;max-width:none}
 </style>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
-<link rel="stylesheet" href="glass.css?v=5">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined&display=block">
+<link rel="stylesheet" href="glass.css?v=6">
 </head>
 <body>
   <header class="topbar">
-    <h1>Teknik Haruman Property</h1>
+    <h1>Haruman Property</h1>
     <div id="sessionBox" class="session-box hidden">
       <span id="sessionInfo"></span>
       <span id="sessionRoleBadge" class="badge"></span>
@@ -283,11 +284,11 @@ dialog::backdrop{background:rgba(15,46,72,.55)}
     <!-- LOGIN VIEW -->
     <section id="loginView" class="login-split">
       <div class="ls-brand">
-        <div><small>SISTEM OPERASIONAL PROYEK</small><b>Teknik Haruman Property</b></div>
+        <div><small>SISTEM OPERASIONAL PROYEK</small><b>Haruman Property</b></div>
         <div>
           <h1>Pengajuan Material, Anggaran &amp; Gudang dalam Satu Alur Ringkas</h1>
           <p>Kelola pengajuan material lapangan, progres unit rumah, persetujuan manajer, hingga konfirmasi kedatangan logistik secara akurat.</p>
-          <div class="ls-facts"><div><b>4 Peran</b>Staff, Logistik, Manager, Super Admin</div><div><b>Terpadu</b>Sinkronisasi stok &amp; progres unit</div></div>
+          <div class="ls-facts"><div><b>4 Peran</b>Staff, Logistik, Manager, Super Admin</div></div>
         </div>
         <p>Gunakan akun yang terdaftar oleh Super Admin untuk masuk ke ruang kerja peran Anda.</p>
       </div>
@@ -2559,5 +2560,32 @@ window.Gudang = {
 })();
 </script>
 <script>if (getToken()) google.script.run.withSuccessHandler(masuk).me();</script>
+<script>
+// Hiasan navigasi saja: ikon, kelompok menu, judul halaman. Tidak mengubah fungsi menu.
+(function () {
+  const bar = document.getElementById('tabsBar'), h1 = document.querySelector('.topbar h1'), badge = document.getElementById('sessionRoleBadge');
+  const icons = [[/Catat/, 'edit_note'], [/Riwayat Gudang/, 'history'], [/Stok/, 'inventory_2'], [/Progres/, 'construction'], [/Kode|Master/, 'qr_code_2'],
+    [/Anggaran/, 'account_balance_wallet'], [/Lokasi/, 'location_on'], [/User/, 'group'], [/Saya/, 'list_alt'], [/Persetujuan/, 'task_alt'], [/Kedatangan/, 'local_shipping'], [/./, 'post_add']];
+  function hias() {
+    const role = badge.textContent.toLowerCase(), seen = {};
+    bar.dataset.brand = badge.textContent;
+    bar.querySelectorAll('button').forEach(b => {
+      const t = b.textContent;
+      b.dataset.icon = icons.find(x => x[0].test(t))[1];
+      let g = 0, label = '';
+      if (role.includes('manager')) { g = /Master|Kode|Anggaran|Lokasi/.test(t) ? 1 : 0; label = ['Operasional', 'Master & Anggaran'][g]; }
+      else if (role.includes('staff')) { g = /Catat|Stok|Riwayat Gudang|Progres/.test(t) ? 1 : 0; label = ['Pengajuan', 'Gudang & Unit'][g]; }
+      b.style.order = g;
+      if (label && !seen[g]) { b.dataset.group = label; seen[g] = 1; } else delete b.dataset.group;
+    });
+    const a = bar.querySelector('.active');
+    const judul = a && !document.getElementById('appView').classList.contains('hidden') ? a.textContent : 'Haruman Property';
+    if (h1.textContent !== judul) h1.textContent = judul;
+  }
+  const mo = new MutationObserver(hias), opt = { childList: true, subtree: true, attributes: true, attributeFilter: ['class'], characterData: true };
+  mo.observe(bar, opt); mo.observe(badge, opt); mo.observe(document.getElementById('appView'), { attributes: true });
+  hias();
+})();
+</script>
 </body>
 </html>

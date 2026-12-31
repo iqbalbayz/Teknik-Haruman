@@ -61,3 +61,31 @@ body:has(#loginView:not(.hidden)) #globalStatus{position:fixed;top:16px;right:16
   .modal-backdrop.open{align-items:flex-end;padding:0}
   .modal-box{width:100%;max-height:92vh;border-radius:12px 12px 0 0}
 }
+
+/* Cangkang aplikasi per akun: rail kiri (desktop), navigasi bawah (ponsel). */
+@media screen{
+.topbar{position:sticky;top:0;z-index:6;background:#fff;color:var(--ink);border-bottom:1px solid var(--border);margin:0;width:auto}
+.topbar h1{color:var(--ink);font-size:18px}
+.topbar .btn.ghost,.topbar button.secondary{background:#f3f2ee;border-color:var(--border);color:var(--ink)}
+.tabs button[data-icon]::after{content:attr(data-icon);font-family:'Material Symbols Outlined';font-size:18px;font-weight:400;order:-1}
+.tabs button{display:flex;align-items:center;gap:10px}
+.tabs .tab-btn.active{background:#d5e3ff;color:#001c3b}
+.card h2{padding-bottom:12px;border-bottom:1px solid var(--border)}
+input[type=number],.stat b{font-family:'Space Mono',monospace}
+table{font-variant-numeric:tabular-nums}
+}
+@media screen and (min-width:901px){
+body:has(#appView:not(.hidden)){padding-left:256px}
+#appView:not(.hidden) .tabs{position:fixed;left:0;top:0;bottom:0;width:256px;z-index:5;flex-direction:column;flex-wrap:nowrap;justify-content:flex-start;margin:0;padding:72px 12px 120px;overflow-y:auto;overflow-x:hidden;border:0;border-right:1px solid var(--border);border-radius:0;box-sizing:border-box}
+#appView .tabs::before{content:"Haruman Property\A" attr(data-brand);white-space:pre;position:absolute;top:16px;left:20px;font-weight:600;font-size:14px;line-height:18px}
+#appView .tabs button{flex:none;width:100%;text-align:left;flex-wrap:wrap}
+#appView .tabs button[data-group]::before{content:attr(data-group);flex-basis:100%;order:-2;font-size:12px;text-transform:uppercase;color:#43474e;background:#fff;margin:-8px -14px 4px;padding:10px 14px 4px}
+#sessionBox:not(.hidden) button{position:fixed;left:12px;width:232px}
+#sessionBox button:nth-of-type(1){bottom:60px}
+#sessionBox button:nth-of-type(2){bottom:12px}
+}
+@media screen and (max-width:900px){
+body:has(#appView:not(.hidden)){padding-bottom:76px}
+#appView:not(.hidden) .tabs{position:fixed;left:0;right:0;bottom:0;z-index:5;margin:0;border-radius:0;flex-wrap:nowrap;overflow-x:auto;padding:6px 6px calc(6px + env(safe-area-inset-bottom))}
+#appView .tabs button{flex:none;flex-direction:column;gap:2px;font-size:12px;padding:6px 10px}
+}
