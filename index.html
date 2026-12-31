@@ -376,11 +376,13 @@ dialog::backdrop{background:rgba(15,46,72,.55)}
           <p class="muted" style="margin:0 0 10px">Menghapus data terpilih dan mengembalikannya ke kondisi awal. Tindakan ini tidak dapat dibatalkan, kecuali dari sheet cadangan.</p>
           <form id="resetForm" onsubmit="handleResetData(event)">
             <div class="reset-options">
-              <label><input type="checkbox" name="resetTarget" value="requests" checked /> Riwayat pengajuan <span class="muted">(dikosongkan)</span></label>
+              <label><input type="checkbox" name="resetTarget" value="requests" /> Riwayat pengajuan <span class="muted">(dikosongkan)</span></label>
               <label><input type="checkbox" name="resetTarget" value="budgets" /> Kartu anggaran <span class="muted">(dikosongkan)</span></label>
               <label><input type="checkbox" name="resetTarget" value="items" /> Master kode barang <span class="muted">(dikosongkan)</span></label>
               <label><input type="checkbox" name="resetTarget" value="locations" /> Lokasi pengiriman <span class="muted">(kembali ke LOK-01 bawaan)</span></label>
               <label><input type="checkbox" name="resetTarget" value="users" /> User <span class="muted">(kembali ke 4 akun bawaan; Anda akan otomatis keluar)</span></label>
+              <label><input type="checkbox" name="resetTarget" value="gudang" /> Stok dan riwayat gudang <span class="muted">(semua gudang; stok menjadi 0, daftar barang dan gudang tetap ada)</span></label>
+              <label><input type="checkbox" name="resetTarget" value="progres" /> Progres bangunan <span class="muted">(semua laporan mingguan; unit rumah dan RAB upah tetap ada)</span></label>
               <label><input type="checkbox" id="resetBackup" checked /> Buat cadangan sheet sebelum reset</label>
             </div>
             <div class="grid-2">
@@ -1341,7 +1343,6 @@ dialog::backdrop{background:rgba(15,46,72,.55)}
         .withSuccessHandler(res => {
           btn.disabled = false;
           document.getElementById('resetForm').reset();
-          document.querySelector('input[name="resetTarget"][value="requests"]').checked = true;
           if (res.targets.indexOf('users') !== -1) {
             logout();
             showStatus(res.message + ' Silakan login ulang dengan akun bawaan.', false);

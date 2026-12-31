@@ -304,6 +304,8 @@ function deleteUser(actorUsername, targetUsername) {
 
 /* ================= RESET DATA KE DEFAULT (SUPER ADMIN) ================= */
 const RESET_TARGETS = {
+  gudang: { sheet: 'Transaksi', seed: [], label: 'Stok dan riwayat gudang' },
+  progres: { sheet: 'Progres_Unit', seed: [], label: 'Progres bangunan' },
   requests:  { sheet: SHEET_REQUESTS,  label: 'Riwayat pengajuan', seed: [] },
   budgets:   { sheet: SHEET_BUDGETS,   label: 'Kartu anggaran', seed: [] },
   items:     { sheet: SHEET_ITEMS,     label: 'Master kode barang', seed: [] },
@@ -344,6 +346,8 @@ function resetData(actorUsername, payload) {
       }
 
       const lastRow = sheet.getLastRow();
+      // Sheets menolak penghapusan semua baris di bawah header, jadi sisakan satu baris kosong.
+      if (lastRow === sheet.getMaxRows()) sheet.insertRowAfter(lastRow);
       if (lastRow > 1) sheet.deleteRows(2, lastRow - 1);
       t.seed.forEach(r => sheet.appendRow(r));
       done.push(t.label);
