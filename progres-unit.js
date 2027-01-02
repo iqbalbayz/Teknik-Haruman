@@ -39,12 +39,15 @@ function list() {
     <div class="card"><h3>RAB upah (acuan penilaian progres)</h3>
       <p>Unduh contoh, isi sesuai proyek, lalu upload. Staff menilai progres tiap pekerjaan berdasarkan bobot dari RAB ini.</p>
       <p><a class="dl" href="contoh-RAB-upah.xlsx" download>Unduh contoh Excel RAB</a></p>
-      <ul>${data.template.filter(t => t.Aktif === 'Y' && t.Proyek).map(t => `<li><b>${esc(t.Tipe)}</b> – ${esc(t.Proyek.split('|').join(', '))} (${t.items.length} pekerjaan)</li>`).join('')}</ul>
+      <ul>${data.template.filter(t => t.Aktif === 'Y' && t.Proyek).map(t => `<li><b>${esc(t.Tipe)}</b> – ${esc(t.Proyek.split('|').join(', '))} <span class="badge">${esc(t.Penanda || 'Awal')}</span> (${t.items.length} pekerjaan${t.Oleh ? ', oleh ' + esc(t.Oleh) : ''})
+        ${t.milik ? `<button class="small secondary" data-edit="${esc(t.ID)}">Edit</button> <button class="small danger" data-rab="${esc(t.ID)}">Hapus</button>` : ''}</li>`).join('')}</ul>
       <p>${data.proyek.filter(p => !data.template.some(t => t.Aktif === 'Y' && cocok(t, p))).map(p => `<b>${esc(p)}</b> belum punya RAB.`).join(' ')}</p>
-      <label>Lokasi proyek</label><select id="tProyek"><option value="">Pilih lokasi proyek</option>${data.proyek.map(p => `<option>${esc(p)}</option>`).join('')}</select>
-      <label>Tipe unit</label><input id="tTipe" placeholder="45/90">
+      <h3 id="tJudul">Upload RAB / revisi baru</h3>
+      <label>Lokasi proyek (dari Kartu Anggaran)</label><select id="tProyek">${opsi(data.kartu.map(k => k.proyek), 'Pilih lokasi proyek')}</select>
+      <label>Tipe bangunan (dari Kartu Anggaran)</label><select id="tTipe"></select>
+      <label>Penanda revisi</label><input id="tPenanda" maxlength="60" placeholder="Contoh: kenaikan upah 2027">
       <label>Upload file RAB upah (.xlsx)</label><input id="tFile" type="file" accept=".xlsx,.xls">
-      <div id="tInfo"></div><button id="tSave" disabled>Simpan tipe</button></div>` : '') + `
+      <div id="tInfo"></div><button id="tSave" disabled>Simpan RAB</button> <button id="tBatal" class="secondary" hidden>Batal edit</button></div>` : '') + `
     <div class="card"><h3>Progres unit rumah</h3>
       <label>Lokasi proyek</label><select id="fProyek">${opsi(data.unit.map(x => x.Proyek), 'Semua lokasi', fProyek)}</select>
       <label>Tipe bangunan</label><select id="fTipe">${opsi(data.unit.map(x => (tpl(x.TemplateID) || {}).Tipe).filter(Boolean), 'Semua tipe', fTipe)}</select>
@@ -67,12 +70,33 @@ function list() {
   $('#fProyek').onchange = $('#fTipe').onchange = saring; saring();
   if (!manager) return;
   const fill = () => $('#uTipe').innerHTML = data.template.filter(t => t.Aktif === 'Y' && cocok(t, $('#uProyek').value))
-    .map(t => `<option value="${esc(t.ID)}">${esc(t.Tipe)}</option>`).join('') || '<option value="">Tidak ada tipe untuk proyek ini</option>';
+    .reverse().map(t => `<option value="${esc(t.ID)}">${esc(t.Tipe)} – ${esc(t.Penanda || 'Awal')}</option>`).join('') || '<option value="">Tidak ada tipe untuk proyek ini</option>';
   $('#uProyek').onchange = fill; fill();
   $('#uAdd').onclick = e => save(e.target, 'apiAddUnit', { proyek: $('#uProyek').value, template: $('#uTipe').value, nama: $('#uNama').value });
   root().querySelectorAll('[data-del]').forEach(b => b.onclick = () => confirm('Hapus unit ini dari daftar?') && save(b, 'apiHapusUnit', b.dataset.del));
   $('#tFile').onchange = readExcel;
-  $('#tSave').onclick = e => (!$('#tProyek').value || !$('#tTipe').value.trim()) ? fail(new Error('Pilih lokasi proyek dan isi tipe unit.')) : save(e.target, 'apiSaveTemplate', { tipe: $('#tTipe').value, proyek: $('#tProyek').value, items: parsed });
+  let edit = null;
+  const isiTipe = pilih => $('#tTipe').innerHTML = opsi(data.kartu.filter(k => k.proyek === $('#tProyek').value).map(k => k.tipe), 'Pilih tipe', pilih);
+  $('#tProyek').onchange = () => isiTipe(); isiTipe();
+  root().querySelectorAll('[data-rab]').forEach(b => b.onclick = () => confirm('Hapus RAB ini? Unit yang sudah memakainya tetap bisa diisi progresnya.') && save(b, 'apiHapusRab', b.dataset.rab));
+  root().querySelectorAll('[data-edit]').forEach(b => b.onclick = () => {
+    const t = tpl(b.dataset.edit);
+    edit = t.ID; parsed = null; $('#tFile').value = ''; $('#tInfo').textContent = 'File Excel boleh dikosongkan jika isi RAB tidak diubah.';
+    for (const [id, v] of [['#tProyek', t.Proyek], ['#tTipe', t.Tipe]]) {
+      if (id === '#tTipe') isiTipe(v);
+      if (![...$(id).options].some(o => o.value === v)) $(id).add(new Option(v, v));
+      $(id).value = v;
+    }
+    $('#tPenanda').value = t.Penanda; $('#tPenanda').maxLength = 100;
+    $('#tJudul').textContent = 'Edit RAB ' + t.Tipe; $('#tSave').disabled = false; $('#tBatal').hidden = false;
+    $('#tJudul').scrollIntoView();
+  });
+  $('#tBatal').onclick = () => open(user);
+  $('#tSave').onclick = e => {
+    const d = { id: edit, proyek: $('#tProyek').value, tipe: $('#tTipe').value, penanda: $('#tPenanda').value, items: parsed };
+    if (!d.proyek || !d.tipe) return fail(new Error('Pilih lokasi proyek dan tipe bangunan.'));
+    save(e.target, edit ? 'apiEditRab' : 'apiSaveTemplate', d);
+  };
 }
 
 async function save(btn, fn, ...args) {

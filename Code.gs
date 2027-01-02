@@ -1109,7 +1109,7 @@ const GUDANG_API = {
   apiListGudang: apiListGudang, apiListBarang: apiListBarang, apiAddTransaksi: apiAddTransaksi,
   apiListTransaksi: apiListTransaksi, apiStok: apiStok, apiListPekerjaan: apiListPekerjaan,
   apiSavePekerjaan: apiSavePekerjaan, apiAddProgres: apiAddProgres,
-  apiProgresData: apiProgresData, apiSaveTemplate: apiSaveTemplate,
+  apiProgresData: apiProgresData, apiSaveTemplate: apiSaveTemplate, apiEditRab: apiEditRab, apiHapusRab: apiHapusRab,
   apiAddUnit: apiAddUnit, apiHapusUnit: apiHapusUnit, apiSaveProgresUnit: apiSaveProgresUnit
 };
 
@@ -1591,7 +1591,7 @@ function susunJikaPerlu_() {
 }
 
 /* ================= PROGRES UNIT RUMAH (bobot dari Excel RAB upah) ================= */
-SCHEMA.Template_RAB = { cols: ['ID', 'Tipe', 'Proyek', 'Items', 'Aktif', 'Oleh'], num: [] };
+SCHEMA.Template_RAB = { cols: ['ID', 'Tipe', 'Proyek', 'Items', 'Aktif', 'Oleh', 'Penanda'], num: [] };
 SCHEMA.Unit_Rumah = { cols: ['ID', 'Proyek', 'Nama', 'TemplateID', 'Aktif', 'Oleh'], num: [] };
 SCHEMA.Progres_Unit = { cols: ['ID', 'UnitID', 'Minggu', 'Total', 'Nilai', 'Catatan', 'Oleh', 'Waktu'], num: ['Total'] };
 
@@ -1641,12 +1641,13 @@ function migrasiProyekRab_() {
 }
 
 function apiProgresData(token) {
-  return guard_(token, ['manager', 'staff'], function () {
+  return guard_(token, ['manager', 'staff'], function (me) {
     seedTemplate_();
     migrasiProyekRab_();
     return {
-      proyek: daftarProyek_(),
-      template: readAll_('Template_RAB').map(function (t) { return { ID: t.ID, Tipe: String(t.Tipe), Proyek: String(t.Proyek), Aktif: t.Aktif, items: JSON.parse(t.Items) }; }),
+      proyek: proyekSemua_(),
+      kartu: kartu_(),
+      template: readAll_('Template_RAB').map(function (t) { return { ID: t.ID, Tipe: String(t.Tipe), Proyek: String(t.Proyek), Aktif: t.Aktif, items: JSON.parse(t.Items), Penanda: String(t.Penanda || ''), Oleh: String(t.Oleh || ''), milik: milikRab_(t, me) }; }),
       unit: readAll_('Unit_Rumah').filter(function (u) { return u.Aktif === 'Y'; }),
       laporan: readAll_('Progres_Unit').map(function (l) {
         return { UnitID: l.UnitID, Minggu: String(l.Minggu), Total: Number(l.Total), nilai: JSON.parse(l.Nilai), Catatan: l.Catatan, Oleh: l.Oleh };
@@ -1655,24 +1656,83 @@ function apiProgresData(token) {
   });
 }
 
+// Pasangan proyek + tipe rumah yang tersimpan di Kartu Anggaran.
+function kartu_() {
+  const data = getSpreadsheet().getSheetByName(SHEET_BUDGETS).getDataRange().getValues(), hasil = {};
+  data.slice(1).forEach(function (r) {
+    const proyek = String(r[0] || '').trim(), tipe = String(r[1] || '').trim();
+    if (proyek && tipe) hasil[proyek + '|' + tipe] = { proyek: proyek, tipe: tipe };
+  });
+  return Object.keys(hasil).map(function (k) { return hasil[k]; });
+}
+function adaDiKartu_(proyek, tipe) {
+  return kartu_().some(function (k) { return k.proyek === proyek && k.tipe === tipe; });
+}
+function proyekSemua_() {
+  const all = daftarProyek_().concat(kartu_().map(function (k) { return k.proyek; }));
+  return all.filter(function (p, i) { return all.indexOf(p) === i; });
+}
+// RAB lama tanpa pemilik (bawaan sistem) boleh dikelola manager mana pun.
+function milikRab_(t, me) {
+  const oleh = String(t.Oleh || '').toLowerCase();
+  return me.Role === 'manager' && (!oleh || oleh === 'sistem' || oleh === 'system' || oleh === String(me.Username).toLowerCase());
+}
+function rabSaya_(id, me) {
+  const t = byKey_(readAll_('Template_RAB'), 'ID')[id];
+  if (!t || t.Aktif !== 'Y') fail_('RAB tidak ditemukan.');
+  if (!milikRab_(t, me)) fail_('Hanya manager yang mengunggah RAB ini yang boleh mengubah atau menghapusnya.');
+  return t;
+}
+function jsonRab_(items) {
+  const json = JSON.stringify(normalisasi_(items));
+  if (json.length > 49000) fail_('RAB terlalu besar.');
+  return json;
+}
+
+// Upload selalu membuat revisi baru; RAB sebelumnya tidak ditimpa.
 function apiSaveTemplate(token, d) {
   return guard_(token, ['manager'], function (user) {
-    const tipe = String(d.tipe || '').trim().slice(0, 30);
-    if (!tipe) fail_('Nama tipe wajib diisi.');
-    const json = JSON.stringify(normalisasi_(d.items));
-    if (json.length > 49000) fail_('RAB terlalu besar.');
+    const proyek = String(d.proyek || ''), tipe = String(d.tipe || '');
+    const json = jsonRab_(d.items);
     return withLock_(function () {
       seedTemplate_();
-      const proyek = String(d.proyek || '');
-      if (daftarProyek_().indexOf(proyek) < 0) fail_('Pilih lokasi proyek untuk RAB ini.');
-      // Hanya RAB proyek + tipe yang sama yang digantikan. Unit lama tetap memakai versi RAB-nya.
-      readAll_('Template_RAB').forEach(function (t) {
-        if (t.Aktif !== 'Y' || String(t.Tipe).toLowerCase() !== tipe.toLowerCase() || !cocokProyek_(t.Proyek, proyek)) return;
-        const sisa = String(t.Proyek).split('|').filter(function (p) { return p !== proyek; });
-        if (sisa.length) t.Proyek = sisa.join('|'); else t.Aktif = 'N';
-        setRow_('Template_RAB', t);
-      });
-      appendObj_('Template_RAB', { ID: nextId_('Template_RAB', 'RAB-'), Tipe: tipe, Proyek: proyek, Items: json, Aktif: 'Y', Oleh: user.Username });
+      if (!adaDiKartu_(proyek, tipe)) fail_('Pilih proyek dan tipe yang ada di Kartu Anggaran.');
+      const rev = readAll_('Template_RAB').filter(function (t) { return String(t.Tipe) === tipe && cocokProyek_(t.Proyek, proyek); }).length + 1;
+      const catatan = String(d.penanda || '').trim().slice(0, 60);
+      const penanda = 'Rev ' + rev + ' · ' + String(now_()).slice(0, 10) + (catatan ? ' · ' + catatan : '');
+      appendObj_('Template_RAB', { ID: nextId_('Template_RAB', 'RAB-'), Tipe: tipe, Proyek: proyek, Items: json, Aktif: 'Y', Oleh: user.Username, Penanda: penanda });
+    });
+  });
+}
+
+function apiEditRab(token, d) {
+  return guard_(token, ['manager'], function (user) {
+    return withLock_(function () {
+      const t = rabSaya_(d.id, user);
+      const proyek = String(d.proyek || ''), tipe = String(d.tipe || '');
+      const pindah = proyek !== String(t.Proyek) || tipe !== String(t.Tipe);
+      const dipakai = readAll_('Unit_Rumah').some(function (u) { return u.Aktif === 'Y' && u.TemplateID === t.ID; });
+      if (pindah && dipakai) fail_('RAB sudah dipakai unit, proyek dan tipenya tidak bisa diganti.');
+      if (pindah && !adaDiKartu_(proyek, tipe)) fail_('Pilih proyek dan tipe yang ada di Kartu Anggaran.');
+      if (d.items) {
+        const json = jsonRab_(d.items);
+        const nama = function (j) { return JSON.stringify(JSON.parse(j).map(function (x) { return [x.kelompok, x.nama]; })); };
+        if (dipakai && nama(json) !== nama(t.Items)) fail_('RAB sudah dipakai unit dan daftar pekerjaannya berbeda. Upload sebagai revisi baru.');
+        t.Items = json;
+      }
+      t.Proyek = proyek; t.Tipe = tipe; t.Penanda = String(d.penanda || '').trim().slice(0, 100);
+      setRow_('Template_RAB', t);
+    });
+  });
+}
+
+// Disembunyikan, bukan dihapus dari sheet: unit lama masih membutuhkan daftar pekerjaannya.
+function apiHapusRab(token, id) {
+  return guard_(token, ['manager'], function (user) {
+    return withLock_(function () {
+      const t = rabSaya_(id, user);
+      t.Aktif = 'N';
+      setRow_('Template_RAB', t);
     });
   });
 }
@@ -1681,7 +1741,7 @@ function apiAddUnit(token, d) {
   return guard_(token, ['manager'], function (user) {
     return withLock_(function () {
       const proyek = String(d.proyek || ''), t = byKey_(readAll_('Template_RAB'), 'ID')[d.template];
-      if (daftarProyek_().indexOf(proyek) < 0) fail_('Pilih proyek.');
+      if (proyekSemua_().indexOf(proyek) < 0) fail_('Pilih proyek.');
       if (!t || t.Aktif !== 'Y' || !cocokProyek_(t.Proyek, proyek)) fail_('Tipe rumah tidak berlaku untuk proyek ini.');
       const names = String(d.nama || '').split(',').map(function (n) { return n.trim().slice(0, 40); }).filter(String);
       if (!names.length) fail_('Nama unit wajib diisi.');
